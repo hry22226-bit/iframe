@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>チャット</title>
+  <style>
+    :root {
+      --bg: #f3f4f6;
+      --panel: #ffffff;
+      --border: #e5e7eb;
+      --text: #111827;
+      --muted: #6b7280;
+      --accent: #2563eb;
+      --mine: #dbeafe;
+    }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    html, body { height: 100%; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
+      display: flex;
+      justify-content: center;
+    }
+
+    /* ---- チャット画面 ---- */
+    #app {
+      width: min(720px, 100%);
+      height: 100dvh;
+      background: var(--panel);
+      display: flex;
+      flex-direction: column;
+      box-shadow: 0 0 24px rgba(0, 0, 0, 0.06);
+    }
+    header {
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    header h1 { font-size: 16px; margin: 0; }
+    #status { font-size: 12px; color: var(--muted); }
+
+    #messages {
+      flex: 1;
+      overflow-y: auto;
+      margin: 0;
+      padding: 16px;
+      list-style: none;
+    }
+    .message { margin-bottom: 14px; max-width: 80%; }
+    .message .meta { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+    .message .text {
+      display: inline-block;
+      padding: 8px 12px;
+      border-radius: 12px;
+      background: #f3f4f6;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      line-height: 1.5;
+    }
+    .message.mine { margin-left: auto; text-align: right; }
+    .message.mine .text { background: var(--mine); }
+
+    .system {
+      margin: 0 0 14px;
+      text-align: center;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    #form {
+      display: flex;
+      gap: 8px;
+      padding: 12px;
+      border-top: 1px solid var(--border);
+    }
+    input {
+      flex: 1;
+      min-width: 0;
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font: inherit;
+    }
+    input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+    button {
+      padding: 10px 18px;
+      border: 0;
+      border-radius: 8px;
+      background: var(--accent);
+      color: #fff;
+      font: inherit;
+      cursor: pointer;
+    }
+    button:hover { opacity: 0.9; }
+
+    /* ---- 入室画面 ---- */
+    #login {
+      position: fixed;
+      inset: 0;
+      background: rgba(17, 24, 39, 0.5);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+    #login form {
+      width: min(360px, 100%);
+      background: var(--panel);
+      border-radius: 12px;
+      padding: 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    #login h2 { margin: 0; font-size: 18px; }
+    #login p { margin: 0; font-size: 13px; color: var(--muted); }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <header>
+      <h1>チャット</h1>
+      <span id="status">未接続</span>
+    </header>
+
+    <ul id="messages"></ul>
+
+    <form id="form">
+      <input id="text" placeholder="メッセージを入力" maxlength="500" autocomplete="off" required>
+      <button type="submit">送信</button>
+    </form>
+  </div>
+
+  <div id="login">
+    <form id="login-form">
+      <h2>チャットに入室</h2>
+      <p>表示名を入力してください。</p>
+      <input id="name" placeholder="表示名" maxlength="20" autocomplete="off" autofocus required>
+      <button type="submit">入室</button>
+    </form>
+  </div>
+
+  <!-- クライアントはサーバーが配信する /socket.io/socket.io.js を読み込む（CDN 不要） -->
+  <script src="/socket.io/socket.io.js"></script>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const statusEl = $('status');
+    const messages = $('messages');
+    const form = $('form');
+    const textInput = $('text');
+    const login = $('login');
+    const loginForm = $('login-form');
+    const nameInput = $('name');
+
+    let socket = null;
+    let username = '';
+
+    function scrollToBottom() {
+      messages.scrollTop = messages.scrollHeight;
+    }
+
+    function addMessage(msg) {
+      const li = document.createElement('li');
+      li.className = 'message' + (msg.id === socket.id ? ' mine' : '');
+
+      const meta = document.createElement('div');
+      meta.className = 'meta';
+      const time = new Date(msg.time).toLocaleTimeString('ja-JP', {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+      meta.textContent = `${msg.username} ・ ${time}`;
+
+      const text = document.createElement('div');
+      text.className = 'text';
+      text.textContent = msg.text; // HTML として解釈させない（XSS 対策）
+
+      li.append(meta, text);
+      messages.append(li);
+      scrollToBottom();
+    }
+
+    function addSystem(text) {
+      const li = document.createElement('li');
+      li.className = 'system';
+      li.textContent = text;
+      messages.append(li);
+      scrollToBottom();
+    }
+
+    // ---- 入室 ----
+    loginForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      username = nameInput.value.trim() || '名無し';
+      login.hidden = true;
+      textInput.focus();
+
+      // websocket を優先し、だめなら polling にフォールバックする
+      socket = io({ transports: ['websocket', 'polling'] });
+
+      socket.on('connect', () => {
+        statusEl.textContent = '接続済み';
+        socket.emit('join', username); // 再接続時にも呼ばれて再入室する
+      });
+      socket.on('disconnect', () => {
+        statusEl.textContent = '再接続中…';
+      });
+      socket.on('users', (count) => {
+        statusEl.textContent = `接続済み ・ ${count} 人在室中`;
+      });
+
+      socket.on('history', (list) => list.forEach(addMessage));
+      socket.on('chat', addMessage);
+      socket.on('system', addSystem);
+    });
+
+    // ---- 送信 ----
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const text = textInput.value.trim();
+      if (!text || !socket) return;
+      socket.emit('chat', text);
+      textInput.value = '';
+      textInput.focus();
+    });
+  </script>
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a64227d08baa8e33',t:'MTc5NjI5NjU0Nw=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a64227d08baa8e33',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script><script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"1954b47c125f43f8b4338b3c4f804e4f","spa":2}' crossorigin="anonymous"></script>
+</body>
+</html>
